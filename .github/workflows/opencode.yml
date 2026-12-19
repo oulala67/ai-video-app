@@ -45,9 +45,10 @@ jobs:
 
           Si la demande exige de modifier du code, modifie les fichiers du dépôt. Sinon, réponds seulement. Termine par un résumé clair de ce que tu as fait ou trouvé."
           set +e
-          opencode run --standalone --auto --model opencode/deepseek-v4.1-flash-free "$FULL_PROMPT" > /tmp/answer.txt 2>&1
+          NO_COLOR=1 opencode run --standalone --auto --model opencode/deepseek-v4.1-flash-free "$FULL_PROMPT" > /tmp/answer-raw.txt 2>&1
           STATUS=$?
           set -e
+          sed -E 's/\x1B\[[0-9;]*[A-Za-z]//g' /tmp/answer-raw.txt > /tmp/answer.txt
           cat /tmp/answer.txt
           if [ "$STATUS" -ne 0 ]; then
             { echo "❌ OpenCode a échoué (code $STATUS). Voici la fin du journal :"; echo; echo '```'; tail -c 4000 /tmp/answer.txt; echo '```'; } > /tmp/comment.md
