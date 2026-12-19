@@ -13,21 +13,55 @@ jobs:
       (contains(github.event.comment.body, '/oc') ||
        contains(github.event.comment.body, '/opencode'))
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: opencode-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       contents: write
-      pull-requests: write
       issues: write
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
       - name: Configure Git
         run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: Run OpenCode
-        uses: anomalyco/opencode/github@latest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Install OpenCode
+        run: npm install --global @opencode/cli@2.6.4
+
+      - name: Run OpenCode and reply
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          model: opencode/deepseek-v4.1-flash-free
-          use_github_token: true
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          set -u
+          PROMPT=$(python3 -c "import os,re; print(re.sub(r'^\s*/(opencode|oc)\b\s*', '', os.environ['COMMENT_BODY'], count=1))")
+          FULL_PROMPT="Tu es OpenCode, agent de code dans ce dépôt GitHub. Réponds en français simple. Demande de l'utilisateur : $PROMPT
+
+          Si la demande exige de modifier du code, modifie les fichiers du dépôt. Sinon, réponds seulement. Termine par un résumé clair de ce que tu as fait ou trouvé."
+          set +e
+          opencode run --standalone --auto --model opencode/deepseek-v4.1-flash-free "$FULL_PROMPT" > /tmp/answer.txt 2>&1
+          STATUS=$?
+          set -e
+          cat /tmp/answer.txt
+          if [ "$STATUS" -ne 0 ]; then
+            { echo "❌ OpenCode a échoué (code $STATUS). Voici la fin du journal :"; echo; echo '```'; tail -c 4000 /tmp/answer.txt; echo '```'; } > /tmp/comment.md
+            gh issue comment "$ISSUE_NUMBER" --body-file /tmp/comment.md
+            exit "$STATUS"
+          fi
+          PR_URL=""
+          if [ -n "$(git status --porcelain)" ]; then
+            BRANCH="opencode/issue-${ISSUE_NUMBER}-${GITHUB_RUN_ID}"
+            git checkout -b "$BRANCH"
+            git add -A
+            git commit -m "OpenCode : issue #${ISSUE_NUMBER}"
+            git push origin "$BRANCH"
+            PR_URL=$(gh pr create --base main --head "$BRANCH" --title "OpenCode : issue #${ISSUE_NUMBER}" --body "Changements proposés par OpenCode gratuit suite au commentaire /opencode sur l'issue #${ISSUE_NUMBER}. À relire avant fusion.")
+          fi
+          { echo "🤖 **OpenCode gratuit**"; echo; head -c 55000 /tmp/answer.txt; if [ -n "$PR_URL" ]; then echo; echo "---"; echo "📦 Changements proposés : $PR_URL"; fi; } > /tmp/comment.md
+          gh issue comment "$ISSUE_NUMBER" --body-file /tmp/comment.md
